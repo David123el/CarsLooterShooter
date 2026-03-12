@@ -186,3 +186,6 @@ MonoBehaviour:
   maxHealth: 30
   quietRange: 8
   noisyRange: 15
+  ammoPickupPrefab: {fileID: 7528419063228310864, guid: 386c91a9303db0c438a4c2b8525a1e97, type: 3}
+  energyPickupPrefab: {fileID: 7754066392739569724, guid: b2d8d0a9a8e98434ba8bbf9cd11fece5, type: 3}
+  dropChance: 0.5

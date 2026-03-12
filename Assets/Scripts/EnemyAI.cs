@@ -19,6 +19,11 @@ public class EnemyAI : MonoBehaviour
     public float quietRange = 8f;
     public float noisyRange = 15f;
 
+    [Header("Drops")]
+    public GameObject ammoPickupPrefab;
+    public GameObject energyPickupPrefab;
+    [Range(0, 1)] public float dropChance = 0.5f; // 50% סיכוי להפיל משהו
+
     void Start()
     {
         rb = GetComponent<Rigidbody2D>();
@@ -66,7 +71,15 @@ public class EnemyAI : MonoBehaviour
 
     void Die()
     {
+        if (Random.value <= dropChance)
+        {
+            // בוחרים רנדומלית בין תחמושת לאנרגיה
+            GameObject prefabToSpawn = (Random.value > 0.5f) ? ammoPickupPrefab : energyPickupPrefab;
+            Instantiate(prefabToSpawn, transform.position, Quaternion.identity);
+        }
+
         SpawnScrap(Random.Range(5, 8)); // בונוס סקראפ במוות
+
         Destroy(gameObject);
     }
 

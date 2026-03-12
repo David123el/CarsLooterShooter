@@ -11,12 +11,12 @@ using UnityEngine.SceneManagement;
 public class PlayerController : MonoBehaviour
 {
     [Header("Car Physics")]
-    public float acceleration = 15f;    // עוצמת האצה
-    public float steeringSpeed = 200f;  // מהירות סיבוב ההגה
-    public float maxSpeed = 10f;        // מהירות מקסימלית
-    public float boostMaxSpeed = 18f;    // מהירות מקסימלית מוגבלת בזמן בוסט
-    public float boostAcceleration = 30f; // עוצמת הדחיפה של הבוסט
-    public float reverseMultiplier = 0.5f; // רוורס איטי יותר
+    public float acceleration = 15f;
+    public float steeringSpeed = 200f;
+    public float maxSpeed = 10f;
+    public float boostMaxSpeed = 18f;
+    public float boostAcceleration = 30f;
+    public float reverseMultiplier = 0.5f;
 
     [Header("Health System")]
     public float maxHealth = 100f;
@@ -24,6 +24,14 @@ public class PlayerController : MonoBehaviour
     public Slider healthSlider;
     public float iFramesDuration = 1.5f;
     private bool isInvincible = false;
+    private Coroutine invincibilityRoutine; // לניהול בטוח של ההבהוב
+
+    [Header("Boost System")]
+    public float maxBoostStamina = 100f;
+    public float currentBoostStamina;
+    public float boostDrainRate = 25f;  // כמה אחוזים יורדים בשנייה
+    public float boostRegenRate = 15f; // כמה אחוזים עולים בשנייה
+    public Slider boostSlider;         // גרור לכאן סליידר חדש ב-UI
 
     [Header("Camera & Visuals")]
     public CinemachineCamera vCam;
@@ -43,7 +51,7 @@ public class PlayerController : MonoBehaviour
     public float maxEnergy = 100f;
     public float currentEnergy;
     public float energyCostPerBlast = 40f;
-    public float energyRegenRate = 5f; // טעינת 5% בשנייה
+    public float energyRegenRate = 5f;
 
     [Header("UI Resources")]
     public TextMeshProUGUI ammoText;
@@ -51,21 +59,20 @@ public class PlayerController : MonoBehaviour
     public TextMeshProUGUI scrapText;
     private int scrapCount = 0;
 
-    // רכיבי Post Processing
     private ChromaticAberration chromatic;
     private LensDistortion lensDist;
     private PaniniProjection panini;
     private Bloom bloom;
     private CinemachineImpulseSource impulseSource;
 
-    // מצבי שחקן
     public bool IsBoosting { get; private set; }
     public bool IsDrifting { get; private set; }
 
     private Rigidbody2D rb;
-    private Vector2 moveInput; // Y = גז/ברקס, X = הגה
+    private Vector2 moveInput;
     private TrailRenderer trail;
     private SpriteRenderer playerSprite;
+    private Color originalSpriteColor; // שמירת הצבע המקורי
 
     void Awake()
     {
@@ -74,8 +81,11 @@ public class PlayerController : MonoBehaviour
         impulseSource = GetComponent<CinemachineImpulseSource>();
         playerSprite = GetComponentInChildren<SpriteRenderer>();
 
-        currentHealth = maxHealth;
+        if (playerSprite != null)
+            originalSpriteColor = playerSprite.color;
 
+        currentHealth = maxHealth;
+        currentBoostStamina = maxBoostStamina;
         currentAmmo = maxAmmo;
         currentEnergy = maxEnergy;
         UpdateResourceUI();
@@ -83,7 +93,6 @@ public class PlayerController : MonoBehaviour
 
     void Start()
     {
-        // שליפת אפקטים מה-Volume
         if (globalVolume && globalVolume.profile.TryGet(out chromatic)) { }
         if (globalVolume && globalVolume.profile.TryGet(out lensDist)) { }
         if (globalVolume && globalVolume.profile.TryGet(out panini)) { }
@@ -108,7 +117,7 @@ public class PlayerController : MonoBehaviour
 
         if (trail) trail.emitting = IsBoosting;
 
-        // טעינת אנרגיה פסיבית (אקורד התמדה)
+        // טעינת אנרגיה פסיבית
         if (currentEnergy < maxEnergy)
         {
             currentEnergy += energyRegenRate * Time.deltaTime;
@@ -116,6 +125,11 @@ public class PlayerController : MonoBehaviour
         }
 
         HandleEffectRecovery();
+        HandleBoostStamina();
+
+        // עדכון הסליידר של הבוסט ב-UI
+        if (boostSlider != null)
+            boostSlider.value = currentBoostStamina;
 
         // עדכון UI
         if (healthSlider != null)
@@ -134,21 +148,13 @@ public class PlayerController : MonoBehaviour
 
     private void ApplyEngineForce()
     {
-        // חישוב מהירות קדימה ביחס לרכב
         float forwardSpeed = Vector2.Dot(transform.up, rb.linearVelocity);
-
-        // קביעת התקרה הנוכחית (מהירות רגילה או בוסט)
         float currentMaxSpeed = IsBoosting ? boostMaxSpeed : maxSpeed;
 
-        // אם אנחנו כבר מעל המהירות המקסימלית המותרת והשחקן מנסה להאיץ - נעצור
         if (moveInput.y > 0 && forwardSpeed > currentMaxSpeed) return;
-
-        // הגבלת מהירות ברוורס
         if (moveInput.y < 0 && forwardSpeed < -maxSpeed * reverseMultiplier) return;
 
-        // חישוב הכוח להפעלה
         float force = moveInput.y * (IsBoosting ? boostAcceleration : acceleration);
-
         if (moveInput.y < 0) force *= reverseMultiplier;
 
         rb.AddForce(transform.up * force, ForceMode2D.Force);
@@ -156,11 +162,8 @@ public class PlayerController : MonoBehaviour
 
     private void ApplySteering()
     {
-        // מאפשר היגוי רק אם יש תנועה מינימלית
         float minSpeedForSteer = rb.linearVelocity.magnitude / 5f;
         minSpeedForSteer = Mathf.Clamp01(minSpeedForSteer);
-
-        // היפוך הגה ברוורס
         float direction = Vector2.Dot(rb.linearVelocity, transform.up) >= 0 ? 1 : -1;
 
         float rotation = -moveInput.x * steeringSpeed * minSpeedForSteer * direction;
@@ -169,16 +172,13 @@ public class PlayerController : MonoBehaviour
 
     private void ApplyFriction()
     {
-        // חישוב מהירות צדית לעומת קדימה
         Vector2 forwardVelocity = transform.up * Vector2.Dot(rb.linearVelocity, transform.up);
         Vector2 rightVelocity = transform.right * Vector2.Dot(rb.linearVelocity, transform.right);
 
-        // בזמן דריפט אנחנו משאירים יותר מהירות צדית (החלקה)
         float driftFactor = IsDrifting ? 0.96f : 0.1f;
         rb.linearVelocity = forwardVelocity + (rightVelocity * driftFactor);
     }
 
-    // --- מערכת נזק ---
     private void OnCollisionEnter2D(Collision2D collision)
     {
         if (collision.gameObject.CompareTag("Enemy") && !isInvincible)
@@ -191,39 +191,54 @@ public class PlayerController : MonoBehaviour
 
     public void TakeDamage(float amount)
     {
+        if (isInvincible) return;
+
         currentHealth -= amount;
         if (healthSlider != null) healthSlider.value = currentHealth;
         if (chromatic) chromatic.intensity.Override(1f);
         if (impulseSource) impulseSource.GenerateImpulse(0.6f);
 
-        if (currentHealth <= 0) Die();
-        else StartCoroutine(InvincibilityCoroutine());
+        if (currentHealth <= 0)
+        {
+            Die();
+        }
+        else
+        {
+            if (invincibilityRoutine != null) StopCoroutine(invincibilityRoutine);
+            invincibilityRoutine = StartCoroutine(InvincibilityCoroutine());
+        }
     }
 
     private IEnumerator InvincibilityCoroutine()
     {
         isInvincible = true;
-        Color originalColor = playerSprite.color;
-        Color flashColor = new Color(originalColor.r, originalColor.g, originalColor.b, 0.3f);
+        Color flashColor = new Color(originalSpriteColor.r, originalSpriteColor.g, originalSpriteColor.b, 0.3f);
 
         float elapsed = 0f;
         while (elapsed < iFramesDuration)
         {
-            playerSprite.color = (playerSprite.color == originalColor) ? flashColor : originalColor;
+            playerSprite.color = (playerSprite.color == originalSpriteColor) ? flashColor : originalSpriteColor;
             yield return new WaitForSeconds(0.1f);
             elapsed += 0.1f;
         }
-        playerSprite.color = originalColor;
+
+        playerSprite.color = originalSpriteColor; // תמיד מחזיר לצבע המקורי בסוף
         isInvincible = false;
+        invincibilityRoutine = null;
     }
 
-    // --- Input Action Callbacks ---
     public void OnMove(InputAction.CallbackContext context) => moveInput = context.ReadValue<Vector2>();
 
     public void OnBoost(InputAction.CallbackContext context)
     {
-        if (context.started) IsBoosting = true;
-        else if (context.canceled) IsBoosting = false;
+        if (context.started && currentBoostStamina > 10f) // צריך מינימום אנרגיה כדי להתחיל
+        {
+            IsBoosting = true;
+        }
+        else if (context.canceled)
+        {
+            IsBoosting = false;
+        }
     }
 
     public void OnAttack(InputAction.CallbackContext context)
@@ -236,16 +251,15 @@ public class PlayerController : MonoBehaviour
         }
     }
 
-    // פונקציה חדשה שסקריפט הנשק חייב לקרוא לה!
     public bool UseAmmo()
     {
         if (currentAmmo > 0)
         {
             currentAmmo--;
             UpdateResourceUI();
-            return true; // יש ירי
+            return true;
         }
-        return false; // אין תחמושת
+        return false;
     }
 
     public void AddAmmo(int amount)
@@ -272,10 +286,8 @@ public class PlayerController : MonoBehaviour
         if (context.canceled) IsDrifting = false;
     }
 
-    // --- מתקפות ו-Juice ---
     private void ExecuteBlast()
     {
-        // שימוש ב-OverlapCircleAll
         Collider2D[] hitEnemies = Physics2D.OverlapCircleAll(transform.position, blastRadius);
         bool hitAnything = false;
 
@@ -288,18 +300,13 @@ public class PlayerController : MonoBehaviour
                 {
                     hitAnything = true;
                     Vector2 pushDir = (enemyCollider.transform.position - transform.position).normalized;
-
-                    // חשוב: איפוס מהירות כדי שההדיפה תהיה חדה
                     enemyRb.linearVelocity = Vector2.zero;
                     enemyRb.AddForce(pushDir * blastForce, ForceMode2D.Impulse);
-
-                    // שליחת נזק
                     enemyCollider.GetComponent<EnemyAI>()?.TakeDamage(20f, pushDir);
                 }
             }
         }
 
-        // הפעלת Juice רק אם באמת פגענו במשהו
         if (hitAnything)
         {
             if (impulseSource) impulseSource.GenerateImpulse();
@@ -325,7 +332,35 @@ public class PlayerController : MonoBehaviour
         if (chromatic) chromatic.intensity.value = Mathf.Lerp(chromatic.intensity.value, 0, speed);
     }
 
-    void Die() => SceneManager.LoadScene(SceneManager.GetActiveScene().name);
+    private void HandleBoostStamina()
+    {
+        if (IsBoosting && moveInput.y > 0) // בוסט פועל רק כשלוחצים גז
+        {
+            currentBoostStamina -= boostDrainRate * Time.deltaTime;
+
+            // אם נגמר הבוסט - מפסיקים בכוח
+            if (currentBoostStamina <= 0)
+            {
+                currentBoostStamina = 0;
+                IsBoosting = false;
+            }
+        }
+        else
+        {
+            // טעינה פסיבית כשאנחנו לא בבוסט
+            if (currentBoostStamina < maxBoostStamina)
+            {
+                float currentRegen = IsDrifting ? boostRegenRate * 2f : boostRegenRate;
+                currentBoostStamina += currentRegen * Time.deltaTime;
+            }
+        }
+    }
+
+    void Die()
+    {
+        StopAllCoroutines(); // ניקוי לפני החלפת סצנה
+        SceneManager.LoadScene(SceneManager.GetActiveScene().name);
+    }
 
     public void AddScrap(int amount) { scrapCount += amount; UpdateScrapUI(); }
     private void UpdateScrapUI() { if (scrapText != null) scrapText.text = $"SCRAP: {scrapCount:D3}"; }
